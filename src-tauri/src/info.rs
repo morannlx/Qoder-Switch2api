@@ -626,12 +626,29 @@ fn normalize_model(m: &Value) -> Option<Value> {
         .or_else(|| m.get("model"))
         .or_else(|| m.get("name"))
         .and_then(|v| v.as_str())?;
+    let efforts = m
+        .get("thinking_config")
+        .and_then(|t| t.get("enabled"))
+        .and_then(|t| t.get("efforts"))
+        .and_then(|e| e.as_object())
+        .map(|obj| obj.keys().cloned().collect::<Vec<_>>())
+        .filter(|v| !v.is_empty());
     Some(json!({
         "id": id,
         "displayName": m.get("display_name").or_else(|| m.get("displayName")).or_else(|| m.get("name")).and_then(|v| v.as_str()).unwrap_or(id),
         "ownedBy": m.get("source").and_then(|v| v.as_str()).unwrap_or("qoder"),
         "isReasoning": m.get("is_reasoning").and_then(|v| v.as_bool()).unwrap_or(false),
-        "isVl": m.get("is_vl").and_then(|v| v.as_bool()).unwrap_or(false)
+        "isVl": m.get("is_vl").and_then(|v| v.as_bool()).unwrap_or(false),
+        // 倍率与上下文：统计和 ZCode 接入都依赖，丢了只能写死兜底值
+        "priceFactor": m.get("price_factor").and_then(|v| v.as_f64()),
+        "originalPriceFactor": m.get("original_price_factor").and_then(|v| v.as_f64()),
+        "isFree": m.get("is_free").and_then(|v| v.as_bool()).unwrap_or(false)
+            || m.get("price_factor").and_then(|v| v.as_f64()) == Some(0.0),
+        "isLitePlan": m.get("is_lite_plan").and_then(|v| v.as_bool()).unwrap_or(false),
+        "isDefault": m.get("is_default").and_then(|v| v.as_bool()).unwrap_or(false),
+        "maxInputTokens": m.get("max_input_tokens").and_then(|v| v.as_i64()),
+        "contextConfig": m.get("context_config").cloned().unwrap_or(serde_json::Value::Null),
+        "reasoningEfforts": efforts,
     }))
 }
 

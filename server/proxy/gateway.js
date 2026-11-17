@@ -1190,20 +1190,30 @@ function anthropicUsage(usage, tokens) {
 /**
  * 模型条目的上下文窗口。
  *
- * 上游 model_config.max_input_tokens 声明的是 180000（见 chat.js 的 legacy
- * 模板）。ZCode 的上下文条 = contextUsed / contextWindow，窗口取自
- * provider_config.json 里该模型的 properties.contextWindow；网关这边先把它
- * 作为一个常规字段广播出去（context_length / max_input_tokens 等多种拼写），
- * 客户端无论读哪种都能拿到同一个数。
+ * 上下文窗口与倍率来自上游模型目录（price_factor / max_input_tokens）：
+ * 每个模型各不相同（96K–1M），写死会让客户端的上下文条与实际窗口对不上。
+ * 上游缺该字段时才退回 180000（legacy 模板声明的历史值）。
  */
 const MODEL_CONTEXT_WINDOW = 180000;
 const MODEL_MAX_OUTPUT = 32768;
+
+/** 倍率的展示字符串，形状对齐 workbuddy 目录的 credits 字段 */
+function creditsLabel(m) {
+  if (m.isFree) return "x0.00";
+  if (typeof m.priceFactor !== "number") return null;
+  const cur = `x${m.priceFactor.toFixed(2)}`;
+  const orig = m.originalPriceFactor;
+  if (typeof orig === "number" && orig > m.priceFactor) return `${cur}（原 x${orig.toFixed(2)}）`;
+  return cur;
+}
 
 /** /v1/models 的单条记录：兼容各家客户端的字段拼写 */
 function modelEntry(m, editionValue) {
   const id = m.id;
   const vision = m.isVl !== false;
   const reasoning = Boolean(m.isReasoning);
+  const ctx = typeof m.maxInputTokens === "number" && m.maxInputTokens > 0 ? m.maxInputTokens : MODEL_CONTEXT_WINDOW;
+  const credits = creditsLabel(m);
   return {
     id,
     object: "model",
@@ -1211,12 +1221,12 @@ function modelEntry(m, editionValue) {
     owned_by: m.ownedBy || "qoder",
     display_name: m.displayName || id,
     name: m.displayName || id,
-    // 上下文窗口：各家拼写不同，全部给出
-    context_length: MODEL_CONTEXT_WINDOW,
-    max_input_tokens: MODEL_CONTEXT_WINDOW,
+    // 上下文窗口：各家拼写不同，全部给出；取上游按模型声明的真实值
+    context_length: ctx,
+    max_input_tokens: ctx,
     max_output_tokens: MODEL_MAX_OUTPUT,
     max_completion_tokens: MODEL_MAX_OUTPUT,
-    limit: { context: MODEL_CONTEXT_WINDOW, output: MODEL_MAX_OUTPUT },
+    limit: { context: ctx, output: MODEL_MAX_OUTPUT },
     capabilities: { vision, tool_calls: true, reasoning },
     supports_vision: vision,
     supports_tool_calls: true,
@@ -1224,6 +1234,16 @@ function modelEntry(m, editionValue) {
     input_modalities: vision ? ["text", "image"] : ["text"],
     output_modalities: ["text"],
     modalities: { input: vision ? ["text", "image"] : ["text"], output: ["text"] },
+    // 倍率：credits 是 workbuddy 形状的展示串，price_factor 是数值
+    ...(credits ? { credits, price_factor: m.priceFactor } : {}),
+    ...(m.originalPriceFactor != null ? { original_price_factor: m.originalPriceFactor } : {}),
+    ...(m.isFree ? { is_free: true } : {}),
+    ...(m.isLitePlan ? { is_lite_plan: true } : {}),
+    ...(m.isDefault ? { is_default: true } : {}),
+    ...(Array.isArray(m.reasoningEfforts) && m.reasoningEfforts.length ? { reasoning_efforts: m.reasoningEfforts } : {}),
+    ...(Array.isArray(m.contextConfig) || (m.contextConfig && typeof m.contextConfig === "object")
+      ? { context_windows: Object.keys(m.contextConfig || {}) }
+      : {}),
     edition: editionValue,
   };
 }

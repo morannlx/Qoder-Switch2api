@@ -424,18 +424,65 @@ function extractModels(payload) {
   return [];
 }
 
+/**
+ * 倍率的展示字符串，形状对齐 workbuddy 目录的 credits 字段。
+ *
+ * price_factor 是相对基础模型的消耗系数：0.1 表示消耗为基础模型的十分之一，
+ * 1 为原价。促销期间上游同时给 original_price_factor，展示为「x0.1（原 x0.5）」。
+ * 免费模型（is_free / factor 0）返回 "x0.00"，与 workbuddy 的免费判定一致。
+ */
+export function formatCredits(model) {
+  if (!model) return "";
+  if (model.isFree) return "x0.00";
+  const factor = model.priceFactor;
+  if (typeof factor !== "number") return "";
+  const cur = `x${factor.toFixed(2)}`;
+  const orig = model.originalPriceFactor;
+  if (typeof orig === "number" && orig > factor) return `${cur}（原 x${orig.toFixed(2)}）`;
+  return cur;
+}
+
+/** 倍率的数值形态（给 UI 排序 / 徽标用），无倍率返回 null */
+export function priceFactorOf(model) {
+  if (!model) return null;
+  if (model.isFree) return 0;
+  return typeof model.priceFactor === "number" ? model.priceFactor : null;
+}
+
+/**
+ * 归一化上游模型条目。
+ *
+ * 除 id/名称外，还保留倍率与上下文信息——这两类字段是统计和 ZCode 接入的
+ * 关键输入，丢了就只能写死兜底值：
+ *  - price_factor：消耗倍率（相对基础模型的系数，0.1 = 打一折），
+ *    对应 workbuddy 目录里的 credits 字段；original_price_factor 是促销前的原价
+ *  - max_input_tokens / context_config：该模型真实的输入窗口与可切换档位
+ *  - thinking_config.enabled.efforts：支持的推理档位（xhigh/high/low）
+ */
 function normalizeModel(m) {
   if (typeof m === "string") return { id: m, ownedBy: "qoder" };
   if (m && typeof m === "object") {
     if (m.enable === false || m.enabled === false) return null;
     const id = m.key || m.id || m.model || m.name;
     if (!id) return null;
+    const efforts = m.thinking_config?.enabled?.efforts;
     return {
       id,
       displayName: m.display_name || m.displayName || m.name || id,
       ownedBy: m.source === "system" ? "qoder" : m.source || "qoder",
       isReasoning: Boolean(m.is_reasoning),
       isVl: Boolean(m.is_vl),
+      // 倍率：上游的 price_factor；promotion 期间同时保留原价
+      priceFactor: typeof m.price_factor === "number" ? m.price_factor : null,
+      originalPriceFactor: typeof m.original_price_factor === "number" ? m.original_price_factor : null,
+      isFree: Boolean(m.is_free) || m.price_factor === 0,
+      isLitePlan: Boolean(m.is_lite_plan),
+      isDefault: Boolean(m.is_default),
+      // 上下文：真实输入窗口 + 可切换档位（{ "1M": {token_count}, ... }）
+      maxInputTokens: typeof m.max_input_tokens === "number" ? m.max_input_tokens : null,
+      contextConfig: m.context_config && typeof m.context_config === "object" ? m.context_config : null,
+      reasoningEfforts: efforts && typeof efforts === "object" ? Object.keys(efforts) : null,
+      tags: Array.isArray(m.tags) ? m.tags.filter((t) => typeof t === "string") : null,
     };
   }
   return null;

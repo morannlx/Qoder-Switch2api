@@ -189,6 +189,28 @@ Cloud Agents 文档。个别未公开字段（如 CN 版 OAuth client_id）标�
 
 ## 更新日志
 
+### v1.1.34
+
+模型目录补齐上游元数据：消耗倍率与按模型的真实上下文窗口。参考 workbuddy 反代的
+credits 字段（`x0.34 credits`）与富模型条目。
+
+上游模型接口实际返回的字段远比之前用的多：`price_factor`（倍率）、`original_price_factor`
+（促销原价）、`max_input_tokens`（按模型 96K–1M 各不相同）、`context_config`（200K/400K/1M
+可切换档位）、`thinking_config`（推理档位）、`is_free` / `is_lite_plan`。之前只取了
+id/名称/两个布尔值，剩下的全部丢弃——于是 `/v1/models` 的上下文窗口写死 180000，
+倍率更是完全没有。
+
+- `normalizeModel` 保留上述全部字段（Node / Rust 同步）
+- `/v1/models` 新增：`credits`（`x0.10`，促销期 `x0.10（原 x0.50）`）、`price_factor`、
+  `is_free` / `is_lite_plan` / `is_default`、`reasoning_efforts`、`context_windows`；
+  `context_length` / `max_input_tokens` / `limit.context` 改为该模型的真实窗口
+- `/api/zcode/models` 与 ZCode 接入同样带倍率；写入 ZCode 的 `properties.contextWindow`
+  改为真实窗口（Qwen4-Max 是 1M，DeepSeek-V4-Pro 是 96K，不再一律 180000）
+- 反代页模型勾选列表显示倍率徽标，按折扣分色：免费绿、≤0.3 蓝、≥0.8 琥珀
+- 已知限制：`/v1/models` 里 `auto` / `lite` 两个内置条目与「额外放行模型」没有上游
+  元数据，无倍率、窗口回退 180000
+- Node / Rust 双后端同步，补倍率展示与免费判定测试
+
 ### v1.1.33
 
 ZCode 接入增强：支持从上游获取模型清单、勾选后导入，并精简 Token 统计后端。

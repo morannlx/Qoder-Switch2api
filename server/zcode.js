@@ -147,11 +147,30 @@ export function zcodeModelOption(model) {
     // 上游 key，仅用于展示「这个 id 对应哪个模型」，不写进配置
     upstreamKey: resolveModelRequest(model.id).key,
     label: label || model.id,
-    contextWindow: model.contextWindow || ZCODE_CONTEXT_WINDOW,
+    // 真实窗口：上游按模型声明的 max_input_tokens（96K–1M 各不相同），
+    // 写死 180000 会让 ZCode 的上下文条与实际窗口对不上
+    contextWindow: model.maxInputTokens || model.contextWindow || ZCODE_CONTEXT_WINDOW,
     maxOutput: model.maxOutput || ZCODE_MAX_OUTPUT,
     vision: supportsImage(model),
     reasoning: Boolean(model.isReasoning),
+    // 倍率：price_factor 是数值，credits 是展示串（x0.10（原 x0.50））
+    priceFactor: typeof model.priceFactor === "number" ? model.priceFactor : null,
+    credits: creditsLabel(model),
+    isFree: Boolean(model.isFree),
+    isDefault: Boolean(model.isDefault),
+    reasoningEfforts: Array.isArray(model.reasoningEfforts) ? model.reasoningEfforts : null,
   };
+}
+
+/** 倍率的展示字符串，形状对齐 workbuddy 目录的 credits 字段 */
+function creditsLabel(m) {
+  if (!m) return null;
+  if (m.isFree) return "x0.00";
+  if (typeof m.priceFactor !== "number") return null;
+  const cur = `x${m.priceFactor.toFixed(2)}`;
+  const orig = m.originalPriceFactor;
+  if (typeof orig === "number" && orig > m.priceFactor) return `${cur}（原 x${orig.toFixed(2)}）`;
+  return cur;
 }
 
 /** 在现有规则里找指向本网关的那一条（用户之前手动加过同地址的 provider） */

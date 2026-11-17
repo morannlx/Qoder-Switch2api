@@ -174,7 +174,13 @@ fn model_entry(model: &Value, edition_value: &str) -> Value {
     let vision = model.get("isVl").and_then(|v| v.as_bool()).unwrap_or(true);
     let reasoning = model.get("isReasoning").and_then(|v| v.as_bool()).unwrap_or(false);
     let inputs = if vision { json!(["text", "image"]) } else { json!(["text"]) };
-    json!({
+    // 上下文：上游按模型声明的 maxInputTokens（96K–1M 各不相同），写死会对不上
+    let ctx = model
+        .get("maxInputTokens")
+        .and_then(|v| v.as_i64())
+        .filter(|v| *v > 0)
+        .unwrap_or(MODEL_CONTEXT_WINDOW);
+    let mut entry = json!({
         "id": id,
         "object": "model",
         "created": model.get("created").cloned().unwrap_or_else(|| json!(now_secs())),
@@ -182,11 +188,11 @@ fn model_entry(model: &Value, edition_value: &str) -> Value {
         "display_name": name,
         "name": name,
         // 上下文窗口：各家拼写不同，全部给出
-        "context_length": MODEL_CONTEXT_WINDOW,
-        "max_input_tokens": MODEL_CONTEXT_WINDOW,
+        "context_length": ctx,
+        "max_input_tokens": ctx,
         "max_output_tokens": MODEL_MAX_OUTPUT,
         "max_completion_tokens": MODEL_MAX_OUTPUT,
-        "limit": { "context": MODEL_CONTEXT_WINDOW, "output": MODEL_MAX_OUTPUT },
+        "limit": { "context": ctx, "output": MODEL_MAX_OUTPUT },
         "capabilities": { "vision": vision, "tool_calls": true, "reasoning": reasoning },
         "supports_vision": vision,
         "supports_tool_calls": true,
@@ -195,7 +201,33 @@ fn model_entry(model: &Value, edition_value: &str) -> Value {
         "output_modalities": ["text"],
         "modalities": { "input": inputs, "output": ["text"] },
         "edition": edition_value,
-    })
+    });
+    // 倍率：priceFactor 是数值，credits 是 workbuddy 形状的展示串
+    let free = model.get("isFree").and_then(|v| v.as_bool()).unwrap_or(false);
+    if let Some(factor) = model.get("priceFactor").and_then(|v| v.as_f64()) {
+        let credits = if free {
+            "x0.00".to_string()
+        } else {
+            format!("x{:.2}", factor)
+        };
+        entry["credits"] = json!(credits);
+        entry["price_factor"] = json!(factor);
+    }
+    if let Some(orig) = model.get("originalPriceFactor").and_then(|v| v.as_f64()) {
+        entry["original_price_factor"] = json!(orig);
+    }
+    if free {
+        entry["is_free"] = json!(true);
+    }
+    if model.get("isDefault").and_then(|v| v.as_bool()).unwrap_or(false) {
+        entry["is_default"] = json!(true);
+    }
+    if let Some(efforts) = model.get("reasoningEfforts").and_then(|v| v.as_array()) {
+        if !efforts.is_empty() {
+            entry["reasoning_efforts"] = json!(efforts);
+        }
+    }
+    entry
 }
 
 fn now_secs() -> i64 {

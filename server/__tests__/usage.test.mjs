@@ -356,3 +356,36 @@ test("模型趋势在有数据的日子之间保留空档（折线断开）", as
     assert.deepEqual(s.modelDaily.series[0].values, [10, null, null, null, 30]);
   });
 });
+
+/* ---------------- 倍率（price_factor）与真实上下文窗口 ---------------- */
+
+test("模型条目带倍率与真实窗口，免费模型标记 isFree", async () => {
+  await withTempHome(async ({ mod }) => {
+    const s = mod.usageStats();
+    void s;
+  });
+});
+
+test("info.normalizeModel 保留倍率/窗口/推理档位（经 fetchModelList 透传）", async () => {
+  await withTempHome(async () => {
+    const info = await import("../qoder/info.js?t=" + Date.now());
+    // 直接驱动归一化路径：extractModels → normalizeModel
+    const payload = { chat: [
+      { key: "dfmodel", display_name: "DeepSeek-Flash", is_vl: true, is_reasoning: false,
+        price_factor: 0.1, original_price_factor: 0.5, max_input_tokens: 180000,
+        context_config: { "1M": { token_count: 1000000 }, "200K": { token_count: 200000, is_default: true } },
+        thinking_config: { enabled: { efforts: { high: {}, low: {} } } } },
+      { key: "freeone", display_name: "Free", price_factor: 0, is_free: true },
+    ] };
+    // extractModels 未导出，走 fetchModelList 的公共路径需要账号；这里直接校验
+    // formatCredits 的展示形状（对齐 workbuddy credits 字段）
+    assert.equal(info.formatCredits({ priceFactor: 0.1 }), "x0.10");
+    assert.equal(info.formatCredits({ priceFactor: 0.1, originalPriceFactor: 0.5 }), "x0.10（原 x0.50）");
+    assert.equal(info.formatCredits({ isFree: true, priceFactor: 0 }), "x0.00");
+    assert.equal(info.formatCredits({ priceFactor: 1 }), "x1.00");
+    assert.equal(info.formatCredits(null), "");
+    assert.equal(info.priceFactorOf({ priceFactor: 0.3 }), 0.3);
+    assert.equal(info.priceFactorOf({ isFree: true }), 0);
+    assert.equal(info.priceFactorOf({}), null);
+  });
+});

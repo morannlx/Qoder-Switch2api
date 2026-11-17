@@ -304,6 +304,13 @@ export interface ZcodeModelOption {
   maxOutput: number;
   vision: boolean;
   reasoning: boolean;
+  /** 消耗倍率（相对基础模型的系数）：0.1 = 打一折，null = 上游未返回 */
+  priceFactor: number | null;
+  /** 倍率展示串（workbuddy credits 形状）：x0.10，促销期为 x0.10（原 x0.50） */
+  credits: string | null;
+  isFree: boolean;
+  isDefault: boolean;
+  reasoningEfforts: string[] | null;
 }
 
 export const ACCOUNT_GROUPS = [

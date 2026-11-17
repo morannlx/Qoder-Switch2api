@@ -622,8 +622,25 @@ export default function ApiProxyPage({ edition }: { edition: Edition }) {
                               <span>{formatTokens(m.contextWindow)}</span>
                               <span className="text-muted-foreground/60">|</span>
                               <span>{m.maxOutput.toLocaleString()} max</span>
-                              {m.vision && <span className="text-muted-foreground/60">· 图像</span>}
-                              {m.reasoning && <span className="text-muted-foreground/60">· 推理</span>}
+                              {m.credits ? (
+                                <>
+                                  <span className="text-muted-foreground/60">·</span>
+                                  <span
+                                    className={cn(
+                                      "font-mono",
+                                      m.priceFactor === 0
+                                        ? "text-primary"
+                                        : m.priceFactor != null && m.priceFactor <= 0.3
+                                          ? "text-sky-600 dark:text-sky-400"
+                                          : m.priceFactor != null && m.priceFactor >= 0.8
+                                            ? "text-amber-600 dark:text-amber-400"
+                                            : "text-foreground/70",
+                                    )}
+                                  >
+                                    {m.credits}
+                                  </span>
+                                </>
+                              ) : null}
                             </div>
                           </div>
                         </label>
