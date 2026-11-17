@@ -652,6 +652,12 @@ fn normalize_model(m: &Value) -> Option<Value> {
         "isDefault": m.get("is_default").and_then(|v| v.as_bool()).unwrap_or(false),
         "maxInputTokens": m.get("max_input_tokens").and_then(|v| v.as_i64()),
         "contextConfig": m.get("context_config").cloned().unwrap_or(serde_json::Value::Null),
+        // 支持的最大上下文档（context_config 里 token_count 的最大值，如 1M）。
+        // maxInputTokens 只是默认 200K 档的输入预算；对外展示与 ZCode 声明
+        // 用最大档——实测上游不按请求声明的 max_input_tokens 硬拦截。
+        "contextMaxTokens": m.get("context_config").and_then(|c| c.as_object()).map(|tiers| {
+            tiers.values().filter_map(|t| t.get("token_count").and_then(|n| n.as_i64())).max()
+        }).flatten(),
         "reasoningEfforts": efforts.map(|obj| obj.keys().cloned().collect::<Vec<_>>())
             .filter(|v: &Vec<String>| !v.is_empty()),
         "defaultEffort": default_effort,

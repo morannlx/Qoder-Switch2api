@@ -189,6 +189,24 @@ Cloud Agents 文档。个别未公开字段（如 CN 版 OAuth client_id）标�
 
 ## 更新日志
 
+### v1.1.36
+
+上下文窗口改用模型支持的最大档（1M），不再是默认档的输入预算 180K。
+
+上游模型目录里每个模型都带 `context_config`（200K / 400K / 1M 三档可切换，
+默认 200K），而 `max_input_tokens`（180000）只是**默认档下的输入预算**。
+之前把 180000 当成模型的窗口广播出去，ZCode 的上下文条在 180K 就接近满格，
+实际这些模型都支持 1M。
+
+- 新增 `contextMaxTokens`：`context_config` 各档 token_count 的最大值
+  （Node / Rust 同步解析）
+- `/v1/models` 与 `/api/zcode/models` 的 `context_length` / `max_input_tokens` /
+  `limit.context` / `properties.contextWindow` 改为最大档（1M）
+- 实测依据：向免费模型发送 280,081 tokens 的输入，上游正常返回
+  （`prompt_tokens: 280081`），证明上游并不按请求里声明的
+  `max_input_tokens` 硬拦截，1M 档真实可用
+- 无 `context_config` 的条目（auto / lite 内置、额外放行模型）回退 180000
+
 ### v1.1.35
 
 ZCode 接入的模型清单改为 workbuddy 式表格视图：一行一个模型，列是

@@ -147,9 +147,10 @@ export function zcodeModelOption(model) {
     // 上游 key，仅用于展示「这个 id 对应哪个模型」，不写进配置
     upstreamKey: resolveModelRequest(model.id).key,
     label: label || model.id,
-    // 真实窗口：上游按模型声明的 max_input_tokens（96K–1M 各不相同），
-    // 写死 180000 会让 ZCode 的上下文条与实际窗口对不上
-    contextWindow: model.maxInputTokens || model.contextWindow || ZCODE_CONTEXT_WINDOW,
+    // 真实窗口：取上游支持的最大上下文档（context_config 里 1M/400K/200K 的
+    // 最大值）。maxInputTokens 只是默认 200K 档的输入预算——写死它会让
+    // ZCode 的上下文条在 180K 就报满，而模型实际支持 1M。
+    contextWindow: model.contextMaxTokens || model.maxInputTokens || model.contextWindow || ZCODE_CONTEXT_WINDOW,
     maxOutput: model.maxOutput || ZCODE_MAX_OUTPUT,
     vision: supportsImage(model),
     reasoning: Boolean(model.isReasoning),

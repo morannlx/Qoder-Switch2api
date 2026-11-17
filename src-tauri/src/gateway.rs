@@ -174,11 +174,13 @@ fn model_entry(model: &Value, edition_value: &str) -> Value {
     let vision = model.get("isVl").and_then(|v| v.as_bool()).unwrap_or(true);
     let reasoning = model.get("isReasoning").and_then(|v| v.as_bool()).unwrap_or(false);
     let inputs = if vision { json!(["text", "image"]) } else { json!(["text"]) };
-    // 上下文：上游按模型声明的 maxInputTokens（96K–1M 各不相同），写死会对不上
+    // 上下文：取上游支持的最大档（contextMaxTokens，如 1M）；maxInputTokens
+    // 只是默认 200K 档的输入预算，写它会让客户端在 180K 就以为满了
     let ctx = model
-        .get("maxInputTokens")
+        .get("contextMaxTokens")
         .and_then(|v| v.as_i64())
         .filter(|v| *v > 0)
+        .or_else(|| model.get("maxInputTokens").and_then(|v| v.as_i64()).filter(|v| *v > 0))
         .unwrap_or(MODEL_CONTEXT_WINDOW);
     let mut entry = json!({
         "id": id,

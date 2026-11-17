@@ -424,6 +424,17 @@ function extractModels(payload) {
   return [];
 }
 
+/** context_config 里支持的最大档位 token 数（如 1M 档 → 1000000）；无配置返回 null */
+function maxContextTokens(config) {
+  if (!config || typeof config !== "object") return null;
+  let max = null;
+  for (const tier of Object.values(config)) {
+    const n = tier?.token_count;
+    if (typeof n === "number" && n > 0) max = max == null ? n : Math.max(max, n);
+  }
+  return max;
+}
+
 /**
  * 倍率的展示字符串，形状对齐 workbuddy 目录的 credits 字段。
  *
@@ -484,8 +495,13 @@ function normalizeModel(m) {
       isLitePlan: Boolean(m.is_lite_plan),
       isDefault: Boolean(m.is_default),
       // 上下文：真实输入窗口 + 可切换档位（{ "1M": {token_count}, ... }）
+      // maxInputTokens 是默认档位下的输入预算（多数模型 180K，对应 200K 档），
+      // 但 context_config 证明模型支持更大的档位（1M）。对外展示与 ZCode 声明
+      // 都用支持的最大档——实测上游并不按请求里声明的 max_input_tokens 硬拦截
+      // （280K tokens 输入正常返回），默认档只是桌面端的展示预算。
       maxInputTokens: typeof m.max_input_tokens === "number" ? m.max_input_tokens : null,
       contextConfig: m.context_config && typeof m.context_config === "object" ? m.context_config : null,
+      contextMaxTokens: maxContextTokens(m.context_config),
       reasoningEfforts: effortsMap && typeof effortsMap === "object" ? Object.keys(effortsMap) : null,
       defaultEffort,
       // 思考能否关闭：上游在 thinking_config.disabled 里声明

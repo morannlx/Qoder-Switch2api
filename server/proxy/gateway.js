@@ -1212,7 +1212,12 @@ function modelEntry(m, editionValue) {
   const id = m.id;
   const vision = m.isVl !== false;
   const reasoning = Boolean(m.isReasoning);
-  const ctx = typeof m.maxInputTokens === "number" && m.maxInputTokens > 0 ? m.maxInputTokens : MODEL_CONTEXT_WINDOW;
+  const ctx =
+    typeof m.contextMaxTokens === "number" && m.contextMaxTokens > 0
+      ? m.contextMaxTokens
+      : typeof m.maxInputTokens === "number" && m.maxInputTokens > 0
+        ? m.maxInputTokens
+        : MODEL_CONTEXT_WINDOW;
   const credits = creditsLabel(m);
   return {
     id,
