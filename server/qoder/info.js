@@ -465,7 +465,12 @@ function normalizeModel(m) {
     if (m.enable === false || m.enabled === false) return null;
     const id = m.key || m.id || m.model || m.name;
     if (!id) return null;
-    const efforts = m.thinking_config?.enabled?.efforts;
+    const enabledCfg = m.thinking_config?.enabled ?? null;
+    const effortsMap = enabledCfg?.efforts ?? null;
+    // 默认思考档位：efforts 里标了 is_default 的那个键（如 high）
+    const defaultEffort = effortsMap
+      ? Object.keys(effortsMap).find((k) => effortsMap[k]?.is_default === true) || null
+      : null;
     return {
       id,
       displayName: m.display_name || m.displayName || m.name || id,
@@ -481,7 +486,10 @@ function normalizeModel(m) {
       // 上下文：真实输入窗口 + 可切换档位（{ "1M": {token_count}, ... }）
       maxInputTokens: typeof m.max_input_tokens === "number" ? m.max_input_tokens : null,
       contextConfig: m.context_config && typeof m.context_config === "object" ? m.context_config : null,
-      reasoningEfforts: efforts && typeof efforts === "object" ? Object.keys(efforts) : null,
+      reasoningEfforts: effortsMap && typeof effortsMap === "object" ? Object.keys(effortsMap) : null,
+      defaultEffort,
+      // 思考能否关闭：上游在 thinking_config.disabled 里声明
+      canDisableThinking: Boolean(m.thinking_config?.disabled),
       tags: Array.isArray(m.tags) ? m.tags.filter((t) => typeof t === "string") : null,
     };
   }

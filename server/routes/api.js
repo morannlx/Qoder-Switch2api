@@ -499,12 +499,14 @@ export function createApiRouter({ getSettings, getProxyStatus, refreshProxyServe
     const config = settings.proxy?.[editionValue] || {};
     if (!config.enabled) return res.status(409).json({ error: "该档位反代未启用，请先开启反代" });
     try {
-      const catalog = await proxyModelCatalog(editionValue, config);
+      const { models, fetchedAt, upstreamOk, sourcePath } = await proxyModelCatalog(editionValue, config);
       res.json({
-        models: catalog.map((m) => zcodeModelOption(m)),
+        models: models.map((m) => zcodeModelOption(m)),
         edition: editionValue,
-        // 上游不可达时只有内置的 auto/lite
-        upstreamOk: catalog.length > 2,
+        // 清单来源横幅：上游拿到过一次 → 绿色「API 最新数据」；只有内置默认 → 黄色警示
+        fetchedAt,
+        upstreamOk,
+        sourcePath,
       });
     } catch (e) {
       res.status(502).json({ error: String(e.message || e) });
@@ -521,7 +523,7 @@ export function createApiRouter({ getSettings, getProxyStatus, refreshProxyServe
     }
     // 模型必须来自同一份 /v1/models 宣告：ZCode 的模型清单与上下文窗口
     // 都按这里写进去，端口/档位换掉时要一起刷新
-    const catalog = await proxyModelCatalog(editionValue, config);
+    const { models: catalog } = await proxyModelCatalog(editionValue, config);
     const requested = Array.isArray(req.body?.modelIds) ? req.body.modelIds.map(String) : null;
     // 只导入用户勾选的模型；没传 modelIds 时全量导入（兼容旧的直接调用）
     const models = requested

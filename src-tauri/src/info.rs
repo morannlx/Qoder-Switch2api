@@ -630,9 +630,13 @@ fn normalize_model(m: &Value) -> Option<Value> {
         .get("thinking_config")
         .and_then(|t| t.get("enabled"))
         .and_then(|t| t.get("efforts"))
-        .and_then(|e| e.as_object())
-        .map(|obj| obj.keys().cloned().collect::<Vec<_>>())
-        .filter(|v| !v.is_empty());
+        .and_then(|e| e.as_object());
+    // 默认思考档位：efforts 里标 is_default 的那个键（如 high）
+    let default_effort = efforts.and_then(|obj| {
+        obj.iter()
+            .find(|(_, v)| v.get("is_default").and_then(|d| d.as_bool()).unwrap_or(false))
+            .map(|(k, _)| k.clone())
+    });
     Some(json!({
         "id": id,
         "displayName": m.get("display_name").or_else(|| m.get("displayName")).or_else(|| m.get("name")).and_then(|v| v.as_str()).unwrap_or(id),
@@ -648,7 +652,10 @@ fn normalize_model(m: &Value) -> Option<Value> {
         "isDefault": m.get("is_default").and_then(|v| v.as_bool()).unwrap_or(false),
         "maxInputTokens": m.get("max_input_tokens").and_then(|v| v.as_i64()),
         "contextConfig": m.get("context_config").cloned().unwrap_or(serde_json::Value::Null),
-        "reasoningEfforts": efforts,
+        "reasoningEfforts": efforts.map(|obj| obj.keys().cloned().collect::<Vec<_>>())
+            .filter(|v: &Vec<String>| !v.is_empty()),
+        "defaultEffort": default_effort,
+        "canDisableThinking": m.get("thinking_config").and_then(|t| t.get("disabled")).is_some(),
     }))
 }
 

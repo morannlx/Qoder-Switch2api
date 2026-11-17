@@ -306,11 +306,29 @@ export interface ZcodeModelOption {
   reasoning: boolean;
   /** 消耗倍率（相对基础模型的系数）：0.1 = 打一折，null = 上游未返回 */
   priceFactor: number | null;
+  /** 促销前的原倍率；有且高于当前倍率时展示「（原 x0.50）」 */
+  originalPriceFactor: number | null;
   /** 倍率展示串（workbuddy credits 形状）：x0.10，促销期为 x0.10（原 x0.50） */
   credits: string | null;
   isFree: boolean;
   isDefault: boolean;
   reasoningEfforts: string[] | null;
+  /** 默认思考档位（efforts 里标 is_default 的那个） */
+  defaultEffort: string | null;
+  /** 思考能否关闭（上游 thinking_config.disabled 声明） */
+  canDisableThinking: boolean;
+}
+
+/** /api/zcode/models 的响应：清单 + 来源横幅元数据 */
+export interface ZcodeCatalog {
+  models: ZcodeModelOption[];
+  edition: string;
+  /** 清单构建时间（毫秒）；null = 上游不可达，只有内置默认 */
+  fetchedAt: number | null;
+  /** 上游是否至少成功拉取过一次 */
+  upstreamOk: boolean;
+  /** 上游清单接口路径（如 /algo/api/v2/model/list） */
+  sourcePath: string;
 }
 
 export const ACCOUNT_GROUPS = [

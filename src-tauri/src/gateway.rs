@@ -227,6 +227,12 @@ fn model_entry(model: &Value, edition_value: &str) -> Value {
             entry["reasoning_efforts"] = json!(efforts);
         }
     }
+    if let Some(def) = model.get("defaultEffort").and_then(|v| v.as_str()) {
+        entry["reasoning_default_effort"] = json!(def);
+    }
+    if let Some(can) = model.get("canDisableThinking").and_then(|v| v.as_bool()) {
+        entry["reasoning_can_disable"] = json!(can);
+    }
     entry
 }
 

@@ -40,6 +40,7 @@ export default function ApiProxyPage({ edition }: { edition: Edition }) {
   const [zcode, setZcode] = useState<ZcodeStatus | null>(null);
   const [zcodeBusy, setZcodeBusy] = useState(false);
   const [catalog, setCatalog] = useState<ZcodeModelOption[]>([]);
+  const [catalogMeta, setCatalogMeta] = useState<{ fetchedAt: number | null; upstreamOk: boolean; sourcePath: string } | null>(null);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [selectedModels, setSelectedModels] = useState<string[]>([]);
 
@@ -79,16 +80,13 @@ export default function ApiProxyPage({ edition }: { edition: Edition }) {
         const zcodeRes = await api.api.getZcodeStatus(edition).catch(() => null);
         if (!cancelled) setZcode(zcodeRes);
         // 获取模型清单（首次加载时）
-        if (!catalog.length && !catalogLoading) {
-          try {
-            const modelsRes = await api.api.getZcodeModels(edition);
-            if (!cancelled) {
-              setCatalog(modelsRes.models);
-              // 默认全选
-              setSelectedModels(modelsRes.models.map((m) => m.id));
-            }
-          } catch (e) {
-            console.warn("获取 ZCode 模型清单失败", e);
+        if (catalog.length === 0 && !catalogLoading) {
+          const res = await api.api.getZcodeModels(edition).catch(() => null);
+          if (!cancelled && res) {
+            setCatalog(res.models);
+            setCatalogMeta({ fetchedAt: res.fetchedAt, upstreamOk: res.upstreamOk, sourcePath: res.sourcePath });
+            // 默认全选
+            setSelectedModels(res.models.map((m) => m.id));
           }
         }
       } catch (e) {
@@ -160,6 +158,25 @@ export default function ApiProxyPage({ edition }: { edition: Edition }) {
     }
   }
 
+  async function loadZcodeCatalog() {
+    setCatalogLoading(true);
+    try {
+      const res = await api.api.getZcodeModels(edition);
+      setCatalog(res.models);
+      setCatalogMeta({ fetchedAt: res.fetchedAt, upstreamOk: res.upstreamOk, sourcePath: res.sourcePath });
+      // 刷新后保持已选里仍存在的模型，并把新增的模型勾上
+      setSelectedModels((prev) => {
+        const ids = res.models.map((m) => m.id);
+        const kept = prev.filter((id) => ids.includes(id));
+        return [...kept, ...ids.filter((id) => !kept.includes(id))];
+      });
+    } catch (e) {
+      toast.error("获取模型清单失败", { description: api.asError(e) });
+    } finally {
+      setCatalogLoading(false);
+    }
+  }
+
   // 全选 / 全不选 / 反选
   function toggleModel(id: string, checked: boolean) {
     setSelectedModels((prev) =>
@@ -225,6 +242,42 @@ export default function ApiProxyPage({ edition }: { edition: Edition }) {
     ],
     [baseUrl, listenHost],
   );
+
+  // 清单来源横幅：对齐 workbuddy 的读法——API 拿到的给绿色确认条，
+  // 只有内置默认的给黄色警示（倍率数据可能不一致）；网关版本太旧没返回
+  // fetchedAt 时给中性提示，而不是假装有来源。
+  const catalogBanner = useMemo(() => {
+    if (!catalogMeta) {
+      return (
+        <div className="rounded-xl border border-dashed border-border/70 px-3 py-2 text-[10.5px] text-muted-foreground">
+          数据来源：未知（网关进程版本较旧未提供来源信息，重启网关后可见）
+        </div>
+      );
+    }
+    const stamp = catalogMeta.fetchedAt
+      ? new Date(catalogMeta.fetchedAt).toLocaleString("zh-CN", { hour12: false })
+      : "—";
+    const origin = catalogMeta.sourcePath ? ` · 来源 上游 API · ${catalogMeta.sourcePath}` : " · 来源 上游 API";
+    if (catalogMeta.upstreamOk) {
+      return (
+        <div className="flex flex-wrap items-center gap-x-2 rounded-xl border border-primary/30 bg-primary/5 px-3 py-2 text-[10.5px]">
+          <span className="font-medium text-primary">✓ 当前为通过 API 获取的最新数据</span>
+          <span className="text-muted-foreground">
+            刷新时间 {stamp}
+            {origin}
+          </span>
+        </div>
+      );
+    }
+    return (
+      <div className="flex flex-wrap items-center gap-x-2 rounded-xl border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-[10.5px]">
+        <span className="font-medium text-amber-600 dark:text-amber-400">
+          ⚠ 当前为内置默认清单（未经 API 刷新）：模型、倍率数据可能不一致
+        </span>
+        <span className="text-muted-foreground">建议点击「刷新模型清单」获取最新数据</span>
+      </div>
+    );
+  }, [catalogMeta]);
 
   return (
     <div>
@@ -550,7 +603,8 @@ export default function ApiProxyPage({ edition }: { edition: Edition }) {
                   </div>
                 </div>
 
-                {/* 模型选择列表 */}
+                {/* 模型清单：来源横幅 + 勾选表（参考 workbuddy 网关模型清单的读法：
+                    一行一个模型，列是 ID / 名称 / 倍率 / 能力 / 窗口 / 思考档位） */}
                 <div className="space-y-2.5 px-5 py-4">
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-muted-foreground">
                     <span className="inline-flex items-center gap-1">
@@ -576,76 +630,129 @@ export default function ApiProxyPage({ edition }: { edition: Edition }) {
                     </Alert>
                   ) : null}
 
-                  {/* 全选 / 全不选 / 反选 */}
-                  <div className="flex items-center gap-2">
-                    <Button size="sm" variant="ghost" className="h-7 text-[10.5px]" onClick={() => setSelectAll(true)}>
-                      全选
-                    </Button>
-                    <Button size="sm" variant="ghost" className="h-7 text-[10.5px]" onClick={() => setSelectAll(false)}>
-                      全不选
-                    </Button>
-                    <Button size="sm" variant="ghost" className="h-7 text-[10.5px]" onClick={() => setInvertSelection()}>
-                      反选
-                    </Button>
-                    <span className="ml-auto text-[10.5px] text-muted-foreground">
-                      已选 <span className="font-medium text-foreground/80">{selectedModels.length}</span> 个
-                    </span>
-                  </div>
+                  {/* 清单来源横幅：上游拿到过 → 绿色「API 最新数据」；只有内置默认 → 黄色警示 */}
+                  {catalogBanner}
 
-                  {/* 模型清单 */}
-                  <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
-                    {catalog.map((m) => {
-                      const checked = selectedModels.includes(m.id);
-                      return (
-                        <label
-                          key={m.id}
-                          className={cn(
-                            "flex items-start gap-2 rounded-lg border border-border/70 bg-card p-2.5 transition-colors hover:bg-muted/25",
-                            checked ? "bg-primary/5 border-primary/30" : "",
-                          )}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={(e) => toggleModel(m.id, e.target.checked)}
-                            className="mt-0.5 size-4 rounded border-border/70 bg-background text-primary focus:ring-2 focus:ring-primary/50"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                              <span className="truncate font-mono text-[11px] font-medium tabular-nums">
-                                {m.label}
-                              </span>
-                              {m.vision && <ImageIcon className="size-3.5 text-muted-foreground" />}
-                              {m.reasoning && <Activity className="size-3.5 text-muted-foreground" />}
-                            </div>
-                            <div className="mt-1 flex items-center gap-2 text-[10px] text-muted-foreground">
-                              <span>{formatTokens(m.contextWindow)}</span>
-                              <span className="text-muted-foreground/60">|</span>
-                              <span>{m.maxOutput.toLocaleString()} max</span>
-                              {m.credits ? (
-                                <>
-                                  <span className="text-muted-foreground/60">·</span>
-                                  <span
-                                    className={cn(
-                                      "font-mono",
-                                      m.priceFactor === 0
-                                        ? "text-primary"
-                                        : m.priceFactor != null && m.priceFactor <= 0.3
-                                          ? "text-sky-600 dark:text-sky-400"
-                                          : m.priceFactor != null && m.priceFactor >= 0.8
-                                            ? "text-amber-600 dark:text-amber-400"
-                                            : "text-foreground/70",
-                                    )}
-                                  >
-                                    {m.credits}
+                  {/* 表头：标题 + 全选 / 全不选 / 反选 + 已选计数 + 刷新 */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[12px] font-semibold">网关模型清单</span>
+                      <span className="text-[11px] text-muted-foreground">
+                        （共 {catalog.length} 个）· 已选 {selectedModels.length}
+                      </span>
+                      <Button size="sm" variant="ghost" className="h-6 px-2 text-[10.5px]" onClick={() => setSelectAll(true)}>
+                        全选
+                      </Button>
+                      <Button size="sm" variant="ghost" className="h-6 px-2 text-[10.5px]" onClick={() => setSelectAll(false)}>
+                        全不选
+                      </Button>
+                      <Button size="sm" variant="ghost" className="h-6 px-2 text-[10.5px]" onClick={() => setInvertSelection()}>
+                        反选
+                      </Button>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-[10.5px]"
+                      onClick={() => void loadZcodeCatalog()}
+                      disabled={catalogLoading || !enabled}
+                    >
+                      {catalogLoading ? <Loader2 className="animate-spin" /> : <RefreshCw />}
+                      刷新模型清单
+                    </Button>
+                  </div>
+                  <p className="text-[10.5px] leading-relaxed text-muted-foreground/75">
+                    只有勾选的模型才会写入 ZCode 配置；默认全部勾选，可用表头「全选 / 全不选 / 反选」批量调整，改完请重新写入并重启 ZCode。
+                  </p>
+
+                  {/* 模型清单表 */}
+                  <div className="overflow-x-auto rounded-xl border border-border/70">
+                    <table className="w-full min-w-[760px] text-[11.5px]">
+                      <thead className="sticky top-0 z-10 bg-muted/60">
+                        <tr className="text-left text-[10.5px] text-muted-foreground">
+                          <th className="w-[19%] px-3 py-2 font-medium">模型 ID</th>
+                          <th className="w-[13%] px-3 py-2 font-medium">名称</th>
+                          <th className="w-[14%] px-3 py-2 text-center font-medium">消费倍率 / 优惠</th>
+                          <th className="w-[15%] px-3 py-2 text-center font-medium">模型能力</th>
+                          <th className="w-[11%] px-3 py-2 text-center font-medium">上下文窗口</th>
+                          <th className="w-[10%] px-3 py-2 text-center font-medium">最大输出</th>
+                          <th className="px-3 py-2 text-left font-medium">思考档位</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {catalog.length === 0 ? (
+                          <tr>
+                            <td colSpan={7} className="px-3 py-6 text-center text-muted-foreground">
+                              {catalogLoading ? "正在获取模型清单…" : "暂无可用模型：请先启用反代并点击「刷新模型清单」"}
+                            </td>
+                          </tr>
+                        ) : (
+                          catalog.map((m) => {
+                            const checked = selectedModels.includes(m.id);
+                            return (
+                              <tr key={m.id} className="border-t border-border/50 hover:bg-muted/25">
+                                <td className="px-3 py-2.5">
+                                  <label className="flex cursor-pointer items-center gap-2">
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={(e) => toggleModel(m.id, e.target.checked)}
+                                      className="size-3.5 rounded border-border bg-background text-primary focus:ring-2 focus:ring-primary/40"
+                                    />
+                                    <span className="truncate font-mono text-[11px] font-semibold">{m.id}</span>
+                                  </label>
+                                </td>
+                                <td className="px-3 py-2.5">
+                                  <span className="truncate">
+                                    {m.isDefault ? <span className="text-primary" title="默认模型">★ </span> : null}
+                                    {m.label}
                                   </span>
-                                </>
-                              ) : null}
-                            </div>
-                          </div>
-                        </label>
-                      );
-                    })}
+                                </td>
+                                <td className="px-3 py-2.5 text-center">
+                                  <RateBadge option={m} />
+                                </td>
+                                <td className="px-3 py-2.5 text-center">
+                                  <div className="flex flex-wrap items-center justify-center gap-1">
+                                    <CapabilityChip label={m.vision ? "视觉" : "文本"} tone={m.vision ? "ok" : "dim"} />
+                                    <CapabilityChip label="工具" tone="ok" />
+                                    <CapabilityChip label="推理" tone={m.reasoning ? "ok" : "dim"} />
+                                  </div>
+                                </td>
+                                <td className="px-3 py-2.5 text-center tabular-nums">{formatTokens(m.contextWindow)}</td>
+                                <td className="px-3 py-2.5 text-center tabular-nums">{formatTokens(m.maxOutput)}</td>
+                                <td className="px-3 py-2.5">
+                                  {m.reasoning && m.reasoningEfforts?.length ? (
+                                    <div>
+                                      <div className="flex flex-wrap gap-1">
+                                        {m.reasoningEfforts.map((e) => (
+                                          <span
+                                            key={e}
+                                            className={cn(
+                                              "rounded-full border px-1.5 py-0.5 text-[9.5px]",
+                                              e === m.defaultEffort
+                                                ? "border-primary/40 bg-primary/10 text-primary"
+                                                : "border-border bg-muted/40 text-muted-foreground",
+                                            )}
+                                          >
+                                            {e}
+                                          </span>
+                                        ))}
+                                      </div>
+                                      <div className="mt-1 text-[9.5px] text-muted-foreground/80">
+                                        {m.defaultEffort ? `默认 ${m.defaultEffort} · ` : ""}
+                                        {m.canDisableThinking ? "可关闭思考" : "不可关闭思考"}
+                                      </div>
+                                    </div>
+                                  ) : (
+                                    <span className="text-muted-foreground/60">—</span>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
                   </div>
 
                   <p className="text-[10.5px] leading-relaxed text-muted-foreground/75">
@@ -842,4 +949,48 @@ function formatTokens(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n % 1_000_000 === 0 ? 0 : 1)}M`;
   if (n >= 1_000) return `${Math.round(n / 1_000)}K`;
   return String(n);
+}
+
+/** 倍率徽标：免费绿、折扣蓝、接近原价琥珀；促销期附原倍率 */
+function RateBadge({ option }: { option: ZcodeModelOption }) {
+  if (option.isFree) {
+    return (
+      <span className="inline-flex items-center rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">
+        限时免费 0.00x
+      </span>
+    );
+  }
+  if (option.priceFactor == null) return <span className="text-muted-foreground/60">—</span>;
+  const discounted = option.originalPriceFactor != null && option.originalPriceFactor > option.priceFactor;
+  return (
+    <span className="inline-flex items-center gap-1">
+      <span className="inline-flex items-center rounded-full border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-mono text-[10px] font-medium text-sky-600 dark:text-sky-400">
+        {option.priceFactor}x
+      </span>
+      {discounted ? (
+        <span
+          className="font-mono text-[10px] text-muted-foreground"
+          title={`促销前倍率 x${option.originalPriceFactor?.toFixed(2)}`}
+        >
+          （原 {option.originalPriceFactor}x）
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+/** 能力徽标：ok=实心彩点，dim=灰字（该模型不具备时） */
+function CapabilityChip({ label, tone }: { label: string; tone: "ok" | "dim" }) {
+  return (
+    <span
+      className={cn(
+        "rounded-full border px-1.5 py-0.5 text-[9.5px]",
+        tone === "ok"
+          ? "border-primary/30 bg-primary/10 text-primary"
+          : "border-border bg-muted/40 text-muted-foreground/60",
+      )}
+    >
+      {label}
+    </span>
+  );
 }

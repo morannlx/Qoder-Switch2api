@@ -153,12 +153,15 @@ export function zcodeModelOption(model) {
     maxOutput: model.maxOutput || ZCODE_MAX_OUTPUT,
     vision: supportsImage(model),
     reasoning: Boolean(model.isReasoning),
-    // 倍率：price_factor 是数值，credits 是展示串（x0.10（原 x0.50））
+    // 倍率：priceFactor 是数值，credits 是展示串（x0.10（原 x0.50））
     priceFactor: typeof model.priceFactor === "number" ? model.priceFactor : null,
+    originalPriceFactor: typeof model.originalPriceFactor === "number" ? model.originalPriceFactor : null,
     credits: creditsLabel(model),
     isFree: Boolean(model.isFree),
     isDefault: Boolean(model.isDefault),
     reasoningEfforts: Array.isArray(model.reasoningEfforts) ? model.reasoningEfforts : null,
+    defaultEffort: model.defaultEffort || null,
+    canDisableThinking: Boolean(model.canDisableThinking),
   };
 }
 

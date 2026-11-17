@@ -87,6 +87,9 @@ export function resolveModelRequest(raw) {
  * @param {object} edition 档位定义
  * @param {object} config  该档位的反代配置（extraModels / apiKey 等）
  * @param {object} opts    { pickAccount, fetchModelList, defaults }
+ * @returns {{ models: object[], fetchedAt: number|null, upstreamOk: boolean, sourcePath: string }}
+ *   fetchedAt / upstreamOk / sourcePath 供「清单来源横幅」使用：上游拿到过一次
+ *   就是绿色「API 最新数据」；只有内置默认就是黄色警示（倍率数据可能不一致）。
  */
 export async function modelCatalogForProxy(edition, config, opts = {}) {
   const defaults = opts.defaults || [
@@ -94,6 +97,8 @@ export async function modelCatalogForProxy(edition, config, opts = {}) {
     { id: "lite", displayName: "Lite", isReasoning: true, isVl: true },
   ];
   const models = defaults.map((m) => ({ ...m }));
+  let fetchedAt = null;
+  let upstreamOk = false;
   const account = opts.pickAccount?.(edition.value);
   if (account && opts.fetchModelList) {
     try {
@@ -101,6 +106,8 @@ export async function modelCatalogForProxy(edition, config, opts = {}) {
       for (const m of upstream) {
         if (!models.some((x) => x.id === m.id)) models.push(m);
       }
+      fetchedAt = Date.now();
+      upstreamOk = true;
     } catch {
       /* 上游不可达时只用默认列表 */
     }
@@ -108,7 +115,14 @@ export async function modelCatalogForProxy(edition, config, opts = {}) {
   for (const id of config?.extraModels || []) {
     if (id && !models.some((x) => x.id === id)) models.push({ id, displayName: id, extra: true });
   }
-  return models;
+  // 清单来源路径：从模型列表 URL 反解（如 /algo/api/v2/model/list）
+  let sourcePath = "";
+  try {
+    sourcePath = edition?.legacy?.modelListUrl ? new URL(edition.legacy.modelListUrl).pathname : "";
+  } catch {
+    sourcePath = "";
+  }
+  return { models, fetchedAt, upstreamOk, sourcePath };
 }
 
 /** 上游 key → 展示名的反查表（按别名表建立），用于统计里把同一模型合并显示 */
