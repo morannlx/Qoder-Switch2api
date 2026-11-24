@@ -22,6 +22,10 @@ import { randomUUID } from "node:crypto";
 const DEFAULT_MODELS = [
   { id: "auto", displayName: "Auto（默认）", ownedBy: "qoder", source: "system" },
   { id: "lite", displayName: "Lite", ownedBy: "qoder", source: "system" },
+  // 新上线但上游 /v2/model/list 尚未收录的模型：手动补进目录，
+  // 否则 /v1/models 和 ZCode 都看不到，客户端选了也会被当成未知模型
+  { id: "hmodel", displayName: "HungerG", ownedBy: "qoder", source: "system", isReasoning: true, isVl: true },
+  { id: "gmodel_latest", displayName: "GLM-5.4", ownedBy: "qoder", source: "system", isReasoning: true, isVl: true },
 ];
 
 let modelListCache = { domestic: { at: 0, models: [] }, international: { at: 0, models: [] } };

@@ -7,6 +7,8 @@ const KEYS = new Set([
   "qmodel_38max", "qfmodel", "qmodel_latest", "qmodel", "q37fmodel",
   "dmodel", "dfmodel", "gmodel", "gfmodel", "gm51model",
   "kmodel_latest", "kmodel", "mmodel",
+  // 新增上游模型：Qoder 新上线的 HungerG 与 GLM-5.4
+  "hmodel", "gmodel_latest",
 ]);
 
 const ALIASES = new Map(Object.entries({
@@ -41,6 +43,12 @@ const ALIASES = new Map(Object.entries({
   "kimi-k2.8": "kmodel",
   "minimax-m3.1-flash": "mmodel",
   "minimax": "mmodel",
+  // 新增上游模型
+  "hungerg": "hmodel",
+  "hunger-g": "hmodel",
+  "hunger-g-max": "hmodel",
+  "glm-5.4": "gmodel_latest",
+  "glm54": "gmodel_latest",
 }));
 
 function normalizeAlias(raw) {
@@ -142,6 +150,9 @@ const DISPLAY_NAMES = new Map(Object.entries({
   kmodel_latest: "Kimi-K3",
   kmodel: "Kimi-K2.8",
   mmodel: "MiniMax",
+  // 新增上游模型
+  hmodel: "HungerG",
+  gmodel_latest: "GLM-5.4",
 }));
 
 /**
