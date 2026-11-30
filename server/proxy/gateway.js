@@ -42,12 +42,15 @@ async function* streamChatEvents(edition, model, req, onPick) {
   let lastError = "没有可用账号";
   let lastStatus = 503;
   let lastAccount = null;
+  // 容量限制时排除刚失败的账号，避免"按额度分档"选出同一个号反复撞同一堵墙
+  const triedIds = [];
   for (let i = 0; i < 3; i += 1) {
-    const account = accountManager.pick(editionValue);
+    const account = accountManager.pick(editionValue, { excludeIds: triedIds });
     if (!account) {
       yield { type: "failed", error: lastError, status: lastStatus, account: lastAccount };
       return;
     }
+    triedIds.push(account.id);
     lastAccount = account;
     onPick?.(account);
     if (account.tokenExpireAt && account.tokenExpireAt < Date.now() + 5 * 60 * 1000 && account.refreshToken) {
@@ -873,8 +876,10 @@ async function runWithAccount(edition, model, req) {
   let lastError = "没有可用账号";
   let lastStatus = 503;
   let lastAccount = null;
+  // 容量限制时排除刚失败的账号，避免"按额度分档"选出同一个号反复撞同一堵墙
+  const triedIds = [];
   for (let i = 0; i < maxAttempts; i += 1) {
-    const account = accountManager.pick(editionValue);
+    const account = accountManager.pick(editionValue, { excludeIds: triedIds });
     if (!account) {
       // 已经发生过真实上游错误时，把真实错误/状态码透传给客户端，而不是统一吞成 503
       if (i > 0 && lastError && lastError !== "没有可用账号") {
@@ -883,6 +888,7 @@ async function runWithAccount(edition, model, req) {
       return { ok: false, error: `没有可用的${edition.label}账号：请先在账号管理页添加账号，或检查账号状态/冷却`, status: 503, account: null };
     }
     lastAccount = account;
+    triedIds.push(account.id);
     // token 即将过期且有刷新令牌时先续期
     if (account.tokenExpireAt && account.tokenExpireAt < Date.now() + 5 * 60 * 1000 && account.refreshToken) {
       await accountManager.tryRefresh(account.id);

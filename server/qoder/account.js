@@ -224,9 +224,12 @@ class AccountManager {
   }
 
   /** 反代可用账号：未禁用、未冷却；group !== 'desktop'（桌面端专用号不参与反代） */
-  proxyCandidates(edition, { group = "proxy" } = {}) {
+  proxyCandidates(edition, { group = "proxy", excludeIds = [] } = {}) {
+    const excluded = new Set(excludeIds);
     return this.accounts.filter((a) => {
       if (a.edition !== edition) return false;
+      // 容量限制等场景要强制换号：排除本轮已经失败过的账号
+      if (excluded.has(a.id)) return false;
       if (a.status === "disabled") return false;
       // 明确失效且没有任何续期手段的账号不再参与轮转，避免每次请求先吃一个 401
       if (a.status === "needs_relogin" && !a.refreshToken && !a.pat) return false;

@@ -707,10 +707,18 @@ impl AccountManager {
     }
 
     fn proxy_candidates(&self, edition: &str, group: &str) -> Vec<&Account> {
+        self.proxy_candidates_excluding(edition, group, &[])
+    }
+
+    /// 与 proxy_candidates 相同，但排除指定账号 id。
+    /// 容量限制等场景要强制换号：按额度分档会一直选中同一个号，
+    /// 不排除就会反复撞同一堵墙。
+    fn proxy_candidates_excluding(&self, edition: &str, group: &str, exclude: &[String]) -> Vec<&Account> {
         self.accounts
             .iter()
             .filter(|a| {
                 a.edition == edition
+                    && !exclude.iter().any(|id| id == &a.id)
                     && a.status != "disabled"
                     && !(a.status == "needs_relogin"
                         && a.refresh_token.is_empty()
@@ -724,8 +732,13 @@ impl AccountManager {
 
     /// 轮转选号：额度剩余多的优先，同级 round-robin
     pub fn pick(&mut self, edition_value: &str, group: &str) -> Option<Account> {
+        self.pick_excluding(edition_value, group, &[])
+    }
+
+    /// 与 pick 相同，但排除指定账号 id（容量限制时强制换号用）
+    pub fn pick_excluding(&mut self, edition_value: &str, group: &str, exclude: &[String]) -> Option<Account> {
         let candidates: Vec<Account> = self
-            .proxy_candidates(edition_value, group)
+            .proxy_candidates_excluding(edition_value, group, exclude)
             .into_iter()
             .cloned()
             .collect();

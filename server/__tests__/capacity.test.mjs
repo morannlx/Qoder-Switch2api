@@ -50,3 +50,31 @@ test("从报错里取出排队信息给用户看", () => {
 test("没有可解析字段时返回空串（调用方回退到「请稍后重试」）", () => {
   assert.equal(capacityDetail("RESOURCE_LIMIT"), "");
 });
+
+test("容量限制时排除已失败账号，避免反复选中同一个号", async () => {
+  const { accountManager } = await import("../qoder/account.js");
+  // 构造两个额度评分不同的账号（真实场景：5000 vs 4700，按额度分档只选高的那个）
+  // 用真实实例的原型造一个隔离的 manager，避免碰全局账号库
+  const mgr = Object.create(Object.getPrototypeOf(accountManager));
+  mgr.accounts = [
+    { id: "a1", edition: "domestic", group: "proxy", status: "active", securityOauthToken: "t1",
+      quota: { total: 5000 }, lastUsedAt: 0 },
+    { id: "a2", edition: "domestic", group: "proxy", status: "active", securityOauthToken: "t2",
+      quota: { total: 4700 }, lastUsedAt: 0 },
+  ];
+  mgr.rr = {};
+  mgr.cooldowns = new Map();
+
+  // 不加排除：按额度分档，每次都选额度高的 a1
+  const first = mgr.pick("domestic");
+  assert.equal(first.id, "a1", "默认按额度优先选 a1");
+
+  // 排除 a1 后：必须换到 a2，而不是又回到 a1
+  const second = mgr.pick("domestic", { excludeIds: ["a1"] });
+  assert.equal(second.id, "a2", "排除后应换号到 a2");
+  assert.notEqual(second.id, first.id, "换号必须真的换");
+
+  // 两个都排除：确实没有可用账号
+  const none = mgr.pick("domestic", { excludeIds: ["a1", "a2"] });
+  assert.equal(none, null, "全部排除后应返回 null");
+});

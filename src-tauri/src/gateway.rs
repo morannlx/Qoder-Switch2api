@@ -398,11 +398,13 @@ async fn run_with_account(
     let (upstream_model, suffix_effort) = resolve_model_request(model);
     let effective_effort = reasoning_effort.clone().or(suffix_effort);
 
+    // 容量限制时排除刚失败的账号：按额度分档会一直选中同一个号，反复撞同一堵墙
+    let mut tried_ids: Vec<String> = Vec::new();
     for attempt in 0..max_attempts {
         let (edition, account) = {
             let mut accounts = state.accounts.write().await;
             let config = state.proxy_config(edition_value).await;
-            let account = accounts.pick(edition_value, &config.account_group);
+            let account = accounts.pick_excluding(edition_value, &config.account_group, &tried_ids);
             let edition = state.effective_edition(edition_value).await;
             (edition, account)
         };
@@ -428,6 +430,7 @@ async fn run_with_account(
             });
         };
         last_account = Some((account.id.clone(), account_display_name(&account)));
+        tried_ids.push(account.id.clone());
 
         // token 临期且有刷新令牌时先续期
         let needs_refresh = account
@@ -839,16 +842,18 @@ async fn chat_stream(
                 }));
             };
         }
+        let mut tried_ids: Vec<String> = Vec::new();
         for _attempt in 0..3 {
             let (edition, account) = {
                 let mut accounts = state.accounts.write().await;
                 let config = state.proxy_config(&edition_value).await;
-                let account = accounts.pick(&edition_value, &config.account_group);
+                let account = accounts.pick_excluding(&edition_value, &config.account_group, &tried_ids);
                 let edition = state.effective_edition(&edition_value).await;
                 (edition, account)
             };
             let Some(account) = account else { break; };
             last_account = (account.id.clone(), account_display_name(&account));
+            tried_ids.push(account.id.clone());
             let mut current = account.clone();
             let expires_soon = current
                 .token_expire_at
