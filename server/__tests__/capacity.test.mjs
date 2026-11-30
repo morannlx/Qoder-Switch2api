@@ -1,0 +1,52 @@
+/**
+ * 上游容量限制（RESOURCE_LIMIT）的识别回归测试。
+ *
+ * 钉住一件事：Qoder 用 HTTP 403 表达**两种完全不同的失败**——
+ *  - 鉴权失败（token 无效）：真的该续期 / 该让客户端换凭据；
+ *  - 容量限制（body.code 10605 / subCode RESOURCE_LIMIT / isQueued / serviceAvailable:false）：
+ *    token 是好的，等一会儿或换个账号就好。
+ *
+ * 之前网关把所有 403 都当鉴权失败，还把 403 原样透传给客户端；
+ * ZCode 见到 403 判定 auth_failed 且 retryable=false，整个 provider 被弃用，
+ * 连本来正常的模型也跟着不可用。
+ *
+ * 运行：node --test server/__tests__/capacity.test.mjs
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { capacityDetail, isCapacityLimited } from "../proxy/gateway.js";
+
+/** 用户实际遇到的报错原文（嵌套转义过） */
+const QUEUED = String.raw`上游 HTTP 403: {"code":"10605","message":"{\"isQueued\":true,\"modelKey\":\"hmodel\",\"queueCount\":6684,\"queueType\":\"p2\",\"retryAfterSeconds\":30,\"serviceAvailable\":true,\"subCode\":\"RESOURCE_LIMIT\",\"waitTime\":272}","subCode":"RESOURCE_LIMIT"}`;
+
+/** 未排队但服务不可用（用户后来遇到的） */
+const UNAVAILABLE = String.raw`上游 HTTP 403: {"code":"10605","message":"{\"isQueued\":false,\"modelKey\":\"dfmodel\",\"queueCount\":0,\"queueType\":\"p2\",\"retryAfterSeconds\":30,\"serviceAvailable\":false,\"subCode\":\"RESOURCE_LIMIT\",\"waitTime\":0}","subCode":"RESOURCE_LIMIT"}`;
+
+test("排队与服务不可用都识别为容量限制", () => {
+  assert.equal(isCapacityLimited(QUEUED), true);
+  assert.equal(isCapacityLimited(UNAVAILABLE), true);
+});
+
+test("真正的鉴权失败不被误判为容量限制", () => {
+  assert.equal(isCapacityLimited(String.raw`上游 HTTP 403: {"code":401,"message":"invalid token"}`), false);
+  assert.equal(isCapacityLimited("上游 HTTP 401: unauthorized"), false);
+  assert.equal(isCapacityLimited(""), false);
+  assert.equal(isCapacityLimited(null), false);
+});
+
+test("从报错里取出排队信息给用户看", () => {
+  const queued = capacityDetail(QUEUED);
+  assert.match(queued, /排队 6684 个请求/);
+  assert.match(queued, /预计等待 272s/);
+  assert.match(queued, /30s 后可重试/);
+
+  // 未排队时不该编出「排队 0 个请求」
+  const unavailable = capacityDetail(UNAVAILABLE);
+  assert.doesNotMatch(unavailable, /排队/);
+  assert.match(unavailable, /30s 后可重试/);
+});
+
+test("没有可解析字段时返回空串（调用方回退到「请稍后重试」）", () => {
+  assert.equal(capacityDetail("RESOURCE_LIMIT"), "");
+});

@@ -491,6 +491,17 @@ async fn run_with_account(
                         account_name: account_display_name(&account),
                     });
                 }
+                // 容量/排队限制（403 + RESOURCE_LIMIT）不是鉴权失败、与账号健康无关：
+                // 不冷却账号、不续 token，换号继续试，最终报 503 而不是 403
+                if status_code == 403 && is_capacity_limited(&err) {
+                    last_error = format!(
+                        "上游容量不足：模型 {} 当前不可用（{}）",
+                        model,
+                        if capacity_detail(&err).is_empty() { "请稍后重试".into() } else { capacity_detail(&err) }
+                    );
+                    last_status = StatusCode::SERVICE_UNAVAILABLE;
+                    continue;
+                }
                 {
                     let mut accounts = state.accounts.write().await;
                     accounts.mark_failure(&account.id, status_code, &err);
@@ -554,6 +565,57 @@ async fn run_with_account(
         account_id,
         account_name,
     })
+}
+
+/// 上游 403 是否其实是「容量/排队限制」而非鉴权失败。
+///
+/// Qoder 对资源受限模型返回 HTTP 403 + body.code 10605 / subCode RESOURCE_LIMIT，
+/// body 里有 isQueued / queueCount / serviceAvailable / waitTime。这类错误：
+///  - 不是鉴权问题（token 完全有效）；
+///  - 换号可能有用（不同账号容量池不同）；
+///  - 等一会儿会恢复（serviceAvailable 回到 true）。
+///
+/// 之前把所有 403 都当鉴权失败：先续 token（无用），再把账号打进冷却，
+/// 最后把 403 原样透传 —— ZCode 见到 403 判定 auth_failed 且 retryable=false，
+/// 整个 provider 被弃用，连别的模型也跟着不可用。
+fn is_capacity_limited(err: &str) -> bool {
+    err.contains("RESOURCE_LIMIT")
+        || err.contains("\"code\":\"10605\"")
+        || err.contains("\"code\": \"10605\"")
+        || err.contains("isQueued\":true")
+        || err.contains("isQueued\": true")
+        || err.contains("serviceAvailable\":false")
+        || err.contains("serviceAvailable\": false")
+        || err.contains("queueType")
+}
+
+/// 从上游 403 文本里取出排队信息，给用户一句能看懂的话
+fn capacity_detail(err: &str) -> String {
+    let pick = |key: &str| -> Option<String> {
+        let idx = err.find(&format!("\"{}\":", key))?;
+        let rest = &err[idx + key.len() + 3..];
+        let rest = rest.trim_start();
+        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if digits.is_empty() {
+            None
+        } else {
+            Some(digits)
+        }
+    };
+    let queued = err.contains("isQueued\":true") || err.contains("isQueued\": true");
+    let mut parts = Vec::new();
+    if queued {
+        if let Some(c) = pick("queueCount") {
+            parts.push(format!("排队 {} 个请求", c));
+        }
+    }
+    if let Some(w) = pick("waitTime") {
+        parts.push(format!("预计等待 {}s", w));
+    }
+    if let Some(r) = pick("retryAfterSeconds") {
+        parts.push(format!("{}s 后可重试", r));
+    }
+    parts.join("，")
 }
 
 fn parse_status_code(err: &str) -> u16 {
@@ -911,6 +973,16 @@ async fn chat_stream(
             }
             let error = failed.unwrap_or_default();
             let code = parse_status_code(&error);
+            // 容量/排队限制（403 + RESOURCE_LIMIT）不是鉴权失败、与账号健康无关：
+            // 不冷却、不续 token，换号继续试，最终报 503 而不是 403
+            if code == 403 && is_capacity_limited(&error) {
+                last_error = format!(
+                    "上游容量不足：模型 {} 当前不可用（{}）",
+                    model,
+                    if capacity_detail(&error).is_empty() { "请稍后重试".into() } else { capacity_detail(&error) }
+                );
+                continue;
+            }
             state.accounts.write().await.mark_failure(&current.id, code, &error);
             if code == 401 || code == 403 {
                 let _ = crate::account::try_refresh_account(&state.accounts, &current.id).await;

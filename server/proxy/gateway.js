@@ -94,6 +94,14 @@ async function* streamChatEvents(edition, model, req, onPick) {
       };
       return;
     }
+    // 容量/排队限制（403 + RESOURCE_LIMIT）不是鉴权失败，也和账号健康无关：
+    // 不冷却账号、不续 token，换号继续试，最终报 503 而不是 403
+    // （403 会让 ZCode 判定 auth_failed 且 retryable=false，整个 provider 被弃用）
+    if (statusCode === 403 && isCapacityLimited(failed)) {
+      lastError = `上游容量不足：模型 ${model} 当前不可用（${capacityDetail(failed) || "请稍后重试"}）`;
+      lastStatus = 503;
+      continue;
+    }
     accountManager.markFailure(current.id, statusCode, failed);
     if (statusCode === 401 || statusCode === 403) {
       await accountManager.tryRefresh(current.id);
@@ -915,6 +923,15 @@ async function runWithAccount(edition, model, req) {
       const detail = `${failed}（模型 ${model} 拒绝了请求，已停止重试；请检查上下文长度、工具/参数兼容性或更换模型）`;
       return { ok: false, error: detail, status: statusCode, account };
     }
+    // 容量/排队限制（403 + RESOURCE_LIMIT 等）：不是鉴权失败。
+    // 换号可能有用，所以继续轮转；但不冷却账号、不续 token，
+    // 最终对外要报 503（可重试）而不是 403 —— 见下面 return。
+    const capacityLimited = statusCode === 403 && isCapacityLimited(failed);
+    if (capacityLimited) {
+      lastError = `上游容量不足：模型 ${model} 当前不可用（${capacityDetail(failed) || "请稍后重试"}）`;
+      lastStatus = 503;
+      continue;
+    }
     accountManager.markFailure(account.id, statusCode, failed);
     if (statusCode === 401 || statusCode === 403) {
       const refreshed = await accountManager.tryRefresh(account.id);
@@ -956,6 +973,49 @@ async function runWithAccount(edition, model, req) {
 }
 
 /** 用量记账里的账号显示名：名称缺失时逐级回退，避免出现「未知账号」 */
+/**
+ * 上游 403 是否其实是「容量/排队限制」而非鉴权失败。
+ *
+ * Qoder 对资源受限的模型返回 HTTP 403 + body.code 10605 / subCode RESOURCE_LIMIT，
+ * 里面是 isQueued / queueCount / serviceAvailable / waitTime。这类错误：
+ *  - 不是鉴权问题（token 完全有效）；
+ *  - 换号可能有用（不同账号的容量池不同）；
+ *  - 等一会儿会恢复（serviceAvailable 会回到 true）。
+ *
+ * 之前网关把所有 403 都当鉴权失败：先续 token（无用），再把账号打进冷却，
+ * 最后把 403 原样透传给客户端 —— ZCode 见到 403 直接判定 auth_failed 且
+ * retryable=false，整个 provider 被弃用，连原来的模型也跟着不可用。
+ */
+export function isCapacityLimited(errorText) {
+  const text = String(errorText || "");
+  return (
+    /RESOURCE_LIMIT/.test(text) ||
+    /"code"\s*:\s*"?10605"?/.test(text) ||
+    /isQueued"\s*:\s*true/.test(text) ||
+    /serviceAvailable"\s*:\s*false/.test(text) ||
+    /queueType/.test(text)
+  );
+}
+
+/** 从上游 403 文本里取出排队信息，用于给用户一句能看懂的话 */
+export function capacityDetail(errorText) {
+  const text = String(errorText || "");
+  // 上游 body 是嵌套转义的（\"isQueued\":true），键名后允许跟一个反斜杠
+  const pick = (key) => {
+    const m = new RegExp(`"${key}\\\\?"\\s*:\\s*(\\d+)`).exec(text);
+    return m ? m[1] : null;
+  };
+  const queued = /isQueued\\?"\s*:\s*true/.test(text);
+  const count = pick("queueCount");
+  const wait = pick("waitTime");
+  const retry = pick("retryAfterSeconds");
+  const parts = [];
+  if (queued && count) parts.push(`排队 ${count} 个请求`);
+  if (wait) parts.push(`预计等待 ${wait}s`);
+  if (retry) parts.push(`${retry}s 后可重试`);
+  return parts.join("，");
+}
+
 function accountDisplayName(account) {
   if (!account) return "无可用账号";
   return (

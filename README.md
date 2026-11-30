@@ -189,6 +189,33 @@ Cloud Agents 文档。个别未公开字段（如 CN 版 OAuth client_id）标�
 
 ## 更新日志
 
+### v1.1.37
+
+修复上游容量限制被误判为鉴权失败，导致 ZCode 整个 provider 被弃用。
+
+Qoder 用 HTTP 403 表达**两种完全不同的失败**：
+
+- `body.code 10605` / `subCode RESOURCE_LIMIT` —— 模型容量受限（`isQueued` /
+  `queueCount` / `serviceAvailable` / `waitTime`），token 完全有效，等一会儿或
+  换个账号就好；
+- 真正的 403 —— 鉴权/权限问题。
+
+之前网关把所有 403 都当鉴权失败：先续 token（对容量限制无用），再把健康账号打进
+冷却，最后**把 403 原样透传**。ZCode 见到 403 判定 `auth_failed` +
+`retryable=false`，于是把整个 provider 标记为不可用——连本来正常的
+`deepseek-flash` 也跟着报错，这就是「反代一直报错」的原因。
+
+- 新增容量限制识别（`isCapacityLimited` / `capacityDetail`，Node / Rust 同步）：
+  命中 `RESOURCE_LIMIT` / `code 10605` / `isQueued` / `serviceAvailable:false` /
+  `queueType` 判为容量问题
+- 容量限制的处理：**不冷却账号、不续 token**，换号继续轮转；对外报 **503**
+  （可重试）而不是 403
+- 错误文案带上排队实况：「上游容量不足：模型 X 当前不可用（排队 6684 个请求，
+  预计等待 272s，30s 后可重试）」
+- 新增 `server/__tests__/capacity.test.mjs`（4 个断言）：排队与服务不可用都识别、
+  真鉴权 403 不误判、排队信息解析、无字段时回退
+- 实测：`deepseek-flash` 与 `HungerG` 经网关均返回 200
+
 ### v1.1.36
 
 上下文窗口改用模型支持的最大档（1M），不再是默认档的输入预算 180K。
