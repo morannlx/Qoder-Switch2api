@@ -8,6 +8,9 @@ dist/
 src-tauri/target/
 src-tauri/gen/
 
+# 本地编译好的发行包（deb / AppImage / 裸二进制，体积大，走 Release 分发）
+release/
+
 # 工作区数据与临时文件
 .workbuddy/
 *.tmp
