@@ -32,6 +32,18 @@ let modelListCache = { domestic: { at: 0, models: [] }, international: { at: 0, 
 const MODEL_CACHE_MS = 10 * 60 * 1000;
 
 /**
+ * 容量限制时的网关内重试。
+ *
+ * 上游这类限流通常只持续几秒（retryAfterSeconds 常见 30s 以内，实际往往更短）。
+ * 如果立刻把 503 甩给客户端，ZCode 重试 3 次后放弃，用户看到的就是"一直失败"。
+ * 网关在这里多扛几轮，把短暂抖动吸收掉，客户端无感。
+ */
+const CAPACITY_RETRY_ROUNDS = 3;
+const CAPACITY_RETRY_DELAY_MS = 4000;
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
  * 真正的流式选号：首个内容事件前允许换号，一旦开始输出就不再切换。
  * onPick 在选定账号时立即回调，便于记录失败用量。
  */
@@ -44,7 +56,7 @@ async function* streamChatEvents(edition, model, req, onPick) {
   let lastAccount = null;
   // 容量限制时排除刚失败的账号，避免"按额度分档"选出同一个号反复撞同一堵墙
   const triedIds = [];
-  for (let i = 0; i < 3; i += 1) {
+  for (let i = 0; i < CAPACITY_RETRY_ROUNDS * 3; i += 1) {
     const account = accountManager.pick(editionValue, { excludeIds: triedIds });
     if (!account) {
       yield { type: "failed", error: lastError, status: lastStatus, account: lastAccount };
@@ -103,6 +115,14 @@ async function* streamChatEvents(edition, model, req, onPick) {
     if (statusCode === 403 && isCapacityLimited(failed)) {
       lastError = `上游容量不足：模型 ${model} 当前不可用（${capacityDetail(failed) || "请稍后重试"}）`;
       lastStatus = 503;
+      // 上游这类限流通常只持续几秒到十几秒（retryAfterSeconds 常见 30s 以内）。
+      // 若立刻把 503 甩给客户端，ZCode 会重试 3 次后放弃并显示"一直失败"。
+      // 这里在网关内部消化：等一小段再换号重试，客户端完全看不到这次抖动。
+      if (i < CAPACITY_RETRY_ROUNDS - 1) {
+        await sleep(CAPACITY_RETRY_DELAY_MS);
+        // 重置已试集合，允许下一轮重新使用所有账号
+        triedIds.length = 0;
+      }
       continue;
     }
     accountManager.markFailure(current.id, statusCode, failed);
@@ -872,7 +892,7 @@ async function runWithAccount(edition, model, req) {
   const editionValue = edition.value;
   const { key: upstreamModel, effort: modelEffort } = resolveModelRequest(model);
   const reasoningEffort = req.reasoningEffort || modelEffort;
-  const maxAttempts = 3;
+  const maxAttempts = CAPACITY_RETRY_ROUNDS * 3;
   let lastError = "没有可用账号";
   let lastStatus = 503;
   let lastAccount = null;
@@ -936,6 +956,11 @@ async function runWithAccount(edition, model, req) {
     if (capacityLimited) {
       lastError = `上游容量不足：模型 ${model} 当前不可用（${capacityDetail(failed) || "请稍后重试"}）`;
       lastStatus = 503;
+      // 网关内部消化短暂限流：等一小段再换号重试，别让客户端看到 503
+      if (i < maxAttempts - 1) {
+        await sleep(CAPACITY_RETRY_DELAY_MS);
+        triedIds.length = 0;
+      }
       continue;
     }
     accountManager.markFailure(account.id, statusCode, failed);

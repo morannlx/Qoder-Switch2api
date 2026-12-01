@@ -161,6 +161,14 @@ async fn list_models(State((state, edition_value)): State<(Arc<AppState>, String
 const MODEL_CONTEXT_WINDOW: i64 = 180_000;
 const MODEL_MAX_OUTPUT: i64 = 32_768;
 
+/// 容量限制时的网关内重试。
+///
+/// 上游这类限流通常只持续几秒（retryAfterSeconds 常见 30s 以内，实际往往更短）。
+/// 如果立刻把 503 甩给客户端，ZCode 重试 3 次后放弃，用户看到的就是"一直失败"。
+/// 网关在这里多扛几轮，把短暂抖动吸收掉，客户端无感。
+const CAPACITY_RETRY_ROUNDS: usize = 3;
+const CAPACITY_RETRY_DELAY_MS: u64 = 4000;
+
 /// /v1/models 的单条记录：兼容各家客户端的字段拼写。
 /// capabilities.vision / supports_vision / input_modalities / limit.context 都是
 /// 同一份事实的不同写法，一并给出，客户端读哪种都能拿到。
@@ -391,7 +399,7 @@ async fn run_with_account(
     thinking_type: Option<String>,
     thinking_budget: Option<i64>,
 ) -> Result<UpstreamResult, UpstreamFailure> {
-    let max_attempts = 3;
+    let max_attempts = CAPACITY_RETRY_ROUNDS * 3;
     let mut last_error = "没有可用账号".to_string();
     let mut last_status = StatusCode::SERVICE_UNAVAILABLE;
     let mut last_account: Option<(String, String)> = None;
@@ -503,6 +511,11 @@ async fn run_with_account(
                         if capacity_detail(&err).is_empty() { "请稍后重试".into() } else { capacity_detail(&err) }
                     );
                     last_status = StatusCode::SERVICE_UNAVAILABLE;
+                    // 网关内部消化短暂限流：等一小段再换号重试，别让客户端看到 503
+                    if attempt + 1 < max_attempts {
+                        tokio::time::sleep(std::time::Duration::from_millis(CAPACITY_RETRY_DELAY_MS)).await;
+                        tried_ids.clear();
+                    }
                     continue;
                 }
                 {
@@ -843,7 +856,7 @@ async fn chat_stream(
             };
         }
         let mut tried_ids: Vec<String> = Vec::new();
-        for _attempt in 0..3 {
+        for _attempt in 0..(CAPACITY_RETRY_ROUNDS * 3) {
             let (edition, account) = {
                 let mut accounts = state.accounts.write().await;
                 let config = state.proxy_config(&edition_value).await;
@@ -986,6 +999,11 @@ async fn chat_stream(
                     model,
                     if capacity_detail(&error).is_empty() { "请稍后重试".into() } else { capacity_detail(&error) }
                 );
+                // 网关内部消化短暂限流：等一小段再换号重试
+                if _attempt + 1 < 3 {
+                    tokio::time::sleep(std::time::Duration::from_millis(CAPACITY_RETRY_DELAY_MS)).await;
+                    tried_ids.clear();
+                }
                 continue;
             }
             state.accounts.write().await.mark_failure(&current.id, code, &error);

@@ -78,3 +78,16 @@ test("容量限制时排除已失败账号，避免反复选中同一个号", as
   const none = mgr.pick("domestic", { excludeIds: ["a1", "a2"] });
   assert.equal(none, null, "全部排除后应返回 null");
 });
+
+test("容量限制时有网关内重试常量，且循环次数覆盖重试轮数", async () => {
+  const fs = await import("node:fs");
+  const src = fs.readFileSync(new URL("../proxy/gateway.js", import.meta.url), "utf8");
+  // 常量存在
+  assert.match(src, /const CAPACITY_RETRY_ROUNDS = \d+/, "缺少重试轮数常量");
+  assert.match(src, /const CAPACITY_RETRY_DELAY_MS = \d+/, "缺少重试间隔常量");
+  // 两条路径都用了 sleep + 重置 triedIds
+  const sleeps = (src.match(/await sleep\(CAPACITY_RETRY_DELAY_MS\)/g) || []).length;
+  assert.ok(sleeps >= 2, `流式与非流式都应等待重试，实际只有 ${sleeps} 处`);
+  // 循环次数必须大于单轮账号数，否则没机会重试
+  assert.match(src, /CAPACITY_RETRY_ROUNDS \* 3/, "循环次数应覆盖多轮重试");
+});
