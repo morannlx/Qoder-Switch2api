@@ -91,3 +91,17 @@ test("容量限制时有网关内重试常量，且循环次数覆盖重试轮�
   // 循环次数必须大于单轮账号数，否则没机会重试
   assert.match(src, /CAPACITY_RETRY_ROUNDS \* 3/, "循环次数应覆盖多轮重试");
 });
+
+test("system 提示折叠进首条 user 消息，不以独立角色发出", async () => {
+  // 上游对独立 system 角色做内容审查：同样的内容作为 system 必失败，
+  // 并入首条 user 则正常（实测 2480 字符 system：独立发送 100% 403，
+  // 合并后 100% 200）。这里断言折叠行为本身。
+  const fs = await import("node:fs");
+  const src = fs.readFileSync(new URL("../qoder/chat.js", import.meta.url), "utf8");
+  assert.match(src, /role === "system" \|\| role === "developer"/, "应识别 system/developer");
+  assert.match(src, /pendingSystem/, "应收集 system 内容待折叠");
+  assert.match(src, /firstText\.text = `\$\{pendingSystem\}/, "应把 system 前置到 user 文本");
+  // system 分支必须在到达通用 else 之前 continue，否则会被原样透传
+  const sysBlock = src.slice(src.indexOf('role === "system"'), src.indexOf('role === "tool"'));
+  assert.match(sysBlock, /continue;/, "system 分支必须 continue，不能落到通用 else");
+});

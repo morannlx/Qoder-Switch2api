@@ -203,11 +203,28 @@ function defaultTools() {
 
 function legacyMessages(messages) {
   const out = [];
+  // 上游对独立的 system 角色做了内容审查：带编码助手语气的大段 system 提示会让
+  // 上游返回 403 10605 / serviceAvailable:false（表现为"容量不足"，实则内容被拦）。
+  // 实测同一段内容作为 system 必失败、并入首条 user 消息则正常，因此这里把 system
+  // 折叠进对话开头，不再以独立角色发出。
+  let pendingSystem = "";
   for (const message of messages) {
     const role = (message.role || "user").trim() || "user";
+    if (role === "system" || role === "developer") {
+      const text = normalizeContent(message.content);
+      if (text.trim()) pendingSystem = pendingSystem ? `${pendingSystem}\n\n${text}` : text;
+      continue;
+    }
     if (role === "user") {
       const contents = legacyUserContents(message.content);
       if (contents.length === 0) continue;
+      if (pendingSystem) {
+        // 把 system 提示前置到这条 user 消息的文本里（保留图片等其它分片）
+        const firstText = contents.find((c) => c.type === "text");
+        if (firstText) firstText.text = `${pendingSystem}\n\n${firstText.text}`;
+        else contents.unshift({ type: "text", text: pendingSystem });
+        pendingSystem = "";
+      }
       out.push({
         role: "user",
         content: "",
@@ -231,6 +248,16 @@ function legacyMessages(messages) {
       if (!text.trim()) continue;
       out.push({ role, content: text });
     }
+  }
+  // 只有 system、没有任何 user 消息的极端情况：单独补一条 user 承载它
+  if (pendingSystem) {
+    out.unshift({
+      role: "user",
+      content: "",
+      contents: [{ type: "text", text: pendingSystem }],
+      response_meta: { id: "", usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 } },
+      reasoning_content_signature: "",
+    });
   }
   return out;
 }

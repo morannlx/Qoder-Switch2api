@@ -17,7 +17,9 @@ import { resolveModelRequest } from "./models.js";
 import { fetchModelList } from "../qoder/info.js";
 import { recordUsage, usageStats } from "./usage.js";
 import { loadJson, saveJson } from "../store.js";
+import { dataFile } from "../paths.js";
 import { randomUUID } from "node:crypto";
+import fs from "node:fs";
 
 const DEFAULT_MODELS = [
   { id: "auto", displayName: "Auto（默认）", ownedBy: "qoder", source: "system" },
@@ -113,6 +115,14 @@ async function* streamChatEvents(edition, model, req, onPick) {
     // 不冷却账号、不续 token，换号继续试，最终报 503 而不是 403
     // （403 会让 ZCode 判定 auth_failed 且 retryable=false，整个 provider 被弃用）
     if (statusCode === 403 && isCapacityLimited(failed)) {
+      if (process.env.QODER_REQ_LOG !== "off") {
+        try {
+          fs.appendFileSync(
+            process.env.QODER_REQ_LOG || `${dataFile("requests.log")}`,
+            `${JSON.stringify({ at: new Date().toISOString(), capacityRaw: String(failed).slice(0, 1200) })}\n`,
+          );
+        } catch { /* ignore */ }
+      }
       lastError = `上游容量不足：模型 ${model} 当前不可用（${capacityDetail(failed) || "请稍后重试"}）`;
       lastStatus = 503;
       // 上游这类限流通常只持续几秒到十几秒（retryAfterSeconds 常见 30s 以内）。
@@ -614,6 +624,35 @@ export function createGateway(edition, getProxyConfig) {
         body = JSON.parse(body);
       } catch {
         return res.status(400).json(openAiError("invalid_json", "请求体不是合法 JSON", 400));
+      }
+    }
+    // 排障开关：记录客户端原始请求形状，用于定位"ZCode 请求 vs curl"的差异。
+    // QODER_REQ_LOG=off 可关闭；默认写数据目录下的 requests.log
+    if (process.env.QODER_REQ_LOG !== "off") {
+      try {
+        const raw = JSON.stringify(body);
+        fs.appendFileSync(
+          process.env.QODER_REQ_LOG || `${dataFile("requests.log")}`,
+          `${JSON.stringify({
+            at: new Date().toISOString(),
+            model: body.model,
+            stream: Boolean(body.stream),
+            bytes: raw.length,
+            keys: Object.keys(body),
+            msgCount: (body.messages || []).length,
+            toolCount: (body.tools || []).length,
+            extra: {
+              parallel_tool_calls: body.parallel_tool_calls,
+              thinking: body.thinking,
+              reasoning_effort: body.reasoning_effort,
+              max_tokens: body.max_tokens,
+              temperature: body.temperature,
+              stream_options: body.stream_options,
+            },
+          })}\n`,
+        );
+      } catch {
+        /* 排障日志失败不影响请求 */
       }
     }
     const model = (body.model || "auto").trim();

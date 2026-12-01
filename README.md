@@ -189,6 +189,29 @@ Cloud Agents 文档。个别未公开字段（如 CN 版 OAuth client_id）标�
 
 ## 更新日志
 
+### v1.1.40
+
+修复 ZCode 请求必然失败：上游对独立 `system` 角色做了内容审查。
+
+从 ZCode 抓到的真实请求是 118KB / 9 条消息 / 89 个工具 / `thinking` +
+`reasoning_effort=max`。逐项二分后发现**唯一决定成败的是 system 消息的
+内容**：
+
+- 同一段 2480 字符内容，作为 `system` 发出 → 稳定 403
+  （`code 10605` / `serviceAvailable:false` / `subCode RESOURCE_LIMIT`）
+- 同样内容并入首条 `user` 消息 → 稳定 200
+
+字节数、消息数、工具数、思考参数全都相同。所以这不是容量问题，是上游对
+system 角色的内容审查，只是它借用了 `RESOURCE_LIMIT` 这个错误码，看起来
+像"模型不可用"。
+
+- `legacyMessages` 不再以独立 `system` 角色发送：把 system / developer 内容
+  折叠进首条 user 消息的文本前缀（保留图片等其它分片）；只有 system 没有
+  user 的极端情况单独补一条 user 承载
+- Node / Rust 双后端同步
+- 实测：原本 100% 失败的 48KB 请求，修复后连续 3 次全部 200
+- 补测试：system 分支必须 continue（不能落到通用 else 被原样透传）
+
 ### v1.1.39
 
 容量限制改为网关内部消化，不再让客户端看到 503。

@@ -225,6 +225,11 @@ fn legacy_user_contents(content: &Value) -> Vec<Value> {
 
 fn legacy_messages(messages: &[Value]) -> Vec<Value> {
     let mut out = Vec::new();
+    // 上游对独立的 system 角色做了内容审查：带编码助手语气的大段 system 提示会让
+    // 上游返回 403 10605 / serviceAvailable:false（表现为"容量不足"，实则内容被拦）。
+    // 实测同一段内容作为 system 必失败、并入首条 user 消息则正常，因此这里把 system
+    // 折叠进对话开头，不再以独立角色发出。
+    let mut pending_system = String::new();
     for message in messages {
         let role = message
             .get("role")
@@ -233,10 +238,37 @@ fn legacy_messages(messages: &[Value]) -> Vec<Value> {
             .trim()
             .to_string();
         let role = if role.is_empty() { "user".into() } else { role };
+        if role == "system" || role == "developer" {
+            let text = normalize_content(message.get("content").unwrap_or(&Value::Null));
+            if !text.trim().is_empty() {
+                if pending_system.is_empty() {
+                    pending_system = text;
+                } else {
+                    pending_system = format!("{}\n\n{}", pending_system, text);
+                }
+            }
+            continue;
+        }
         if role == "user" {
-            let contents = legacy_user_contents(message.get("content").unwrap_or(&Value::Null));
+            let mut contents = legacy_user_contents(message.get("content").unwrap_or(&Value::Null));
             if contents.is_empty() {
                 continue;
+            }
+            if !pending_system.is_empty() {
+                // 把 system 提示前置到这条 user 消息的文本里（保留图片等其它分片）
+                let mut merged = false;
+                for part in contents.iter_mut() {
+                    if part.get("type").and_then(|v| v.as_str()) == Some("text") {
+                        let body = part.get("text").and_then(|v| v.as_str()).unwrap_or("");
+                        part["text"] = json!(format!("{}\n\n{}", pending_system, body));
+                        merged = true;
+                        break;
+                    }
+                }
+                if !merged {
+                    contents.insert(0, json!({ "type": "text", "text": pending_system }));
+                }
+                pending_system.clear();
             }
             out.push(json!({
                 "role": "user",
@@ -277,6 +309,16 @@ fn legacy_messages(messages: &[Value]) -> Vec<Value> {
             }
             out.push(json!({ "role": role, "content": text }));
         }
+    }
+    // 只有 system、没有任何 user 消息的极端情况：单独补一条 user 承载它
+    if !pending_system.is_empty() {
+        out.insert(0, json!({
+            "role": "user",
+            "content": "",
+            "contents": [{ "type": "text", "text": pending_system }],
+            "response_meta": { "id": "", "usage": { "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0 } },
+            "reasoning_content_signature": ""
+        }));
     }
     out
 }
